@@ -3394,6 +3394,7 @@ async function printBrandSummary(){
   if(!b) return;
   const todo = currentTasks.filter(t=>!t.done);
   if(!todo.length){ showToast('Aucune commande à faire pour cette marque.'); return; }
+  await ensureTaskThumbs(b.id, todo);
   const rows = todo.map(t=>{
     const blankLabel = t.blank === 'Autre' ? (t.blankOther||'') : (t.blank||'—');
     const ready = Number(t.readyQty)||0;
@@ -3401,7 +3402,7 @@ async function printBrandSummary(){
     const statut = t.outOfStock ? 'Rupture de stock' : (ready>0 ? `Partielle (${ready}/${qty})` : 'À faire');
     const img = (t.mockup||[])[0];
     return `<tr>
-      <td>${img ? `<img class="p-thumb" src="${esc(img.url)}" alt="">` : ''}</td>
+      <td>${img ? `<img class="p-thumb" src="${esc(img.thumb||img.url)}" alt="">` : ''}</td>
       <td><strong>${esc(t.nom||'—')}</strong>${t.remarque ? `<div class="p-rem">${esc(t.remarque)}</div>` : ''}</td>
       <td>${esc(blankLabel)}</td>
       <td>${esc(t.taille||'—')}</td>
@@ -5298,7 +5299,7 @@ function brandTaskCardHTML(t){
     <div class="task-card ${t.done?'done':''} ${t.outOfStock?'out-of-stock':''}" data-id="${t.id}">
       <div class="task-thumb-wrap">
         <div class="task-thumb" data-open-gallery="${t.id}">
-          ${mockup[0] ? `<img src="${esc(mockup[0].url)}" alt="">` : '<span class="thumb-empty">Ajouter un visuel</span>'}
+          ${mockup[0] ? `<img src="${esc(mockup[0].thumb||mockup[0].url)}" alt="" loading="lazy">` : '<span class="thumb-empty">Ajouter un visuel</span>'}
           ${mockup.length > 1 ? `<span class="task-thumb-count">+${mockup.length-1}</span>` : ''}
         </div>
         <button type="button" class="task-thumb-add" title="Ajouter un visuel">+</button>
@@ -5354,7 +5355,7 @@ function taskCardHTML(t){
     <div class="task-card ${t.done?'done':''} ${t.outOfStock?'out-of-stock':''}" data-id="${t.id}">
       <div class="task-thumb-wrap">
         <div class="task-thumb" data-open-gallery="${t.id}">
-          ${mockup[0] ? `<img src="${esc(mockup[0].url)}" alt="">` : '<span class="thumb-empty">Ajouter un visuel</span>'}
+          ${mockup[0] ? `<img src="${esc(mockup[0].thumb||mockup[0].url)}" alt="" loading="lazy">` : '<span class="thumb-empty">Ajouter un visuel</span>'}
           ${mockup.length > 1 ? `<span class="task-thumb-count">+${mockup.length-1}</span>` : ''}
         </div>
         <button type="button" class="task-thumb-add" title="Ajouter une photo">+</button>
@@ -5675,6 +5676,38 @@ async function updateBrandSummary(){
   if(!isBrandView()) refreshBillingDue();
 }
 let activeMockupTaskId = null;
+// Miniature JPEG (400 px) à côté du visuel : les originaux font jusqu'à 20 Mo et Firebase interdit le cache,
+// donc la liste et l'impression d'une marque retéléchargeaient tout (139 Mo pour Space of Zou le 23/12).
+async function uploadMockupThumb(blob, path){
+  if(!storageRef || !path || !window.createImageBitmap) return null;
+  try{
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, 400 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width*k); c.height = Math.round(bmp.height*k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(bmp,0,0,c.width,c.height);
+    const jpg = await new Promise(r=> c.toBlob(r, 'image/jpeg', 0.82));
+    const ref = storageRef.child(path + '_mini.jpg');
+    await withTimeout(ref.put(jpg, { contentType:'image/jpeg' }), 30000);
+    return await withTimeout(ref.getDownloadURL(), 15000);
+  }catch(e){ return null; }
+}
+// Crée les miniatures manquantes des anciens visuels (une seule fois, puis enregistrées dans la tâche).
+async function ensureTaskThumbs(brandId, tasks){
+  const todo = tasks.filter(t=> (t.mockup||[])[0] && !t.mockup[0].thumb && t.mockup[0].path && !t.mockup[0].uploading);
+  if(!todo.length) return;
+  showToast(`Préparation des miniatures (${todo.length})… une seule fois.`);
+  let i = 0;
+  await Promise.all([0,1,2].map(async ()=>{
+    while(i < todo.length){
+      const t = todo[i++], m = t.mockup[0];
+      try{
+        const blob = await (await fetch(m.url)).blob();
+        const thumb = await uploadMockupThumb(blob, m.path);
+        if(thumb){ m.thumb = thumb; await saveTaskDoc(brandId, t, { mockup: t.mockup }); }
+      }catch(e){}
+    }
+  }));
+}
 async function uploadTaskMockupFile(brandId, taskId, file){
   if(!storageRef) return DEMO_MODE ? { name: file.name, url: URL.createObjectURL(file), path: null } : null;
   try{
@@ -5682,7 +5715,8 @@ async function uploadTaskMockupFile(brandId, taskId, file){
     const ref = storageRef.child(path);
     await withTimeout(ref.put(file), 60000);
     const url = await withTimeout(ref.getDownloadURL(), 15000);
-    return { name: file.name, url, path };
+    const thumb = await uploadMockupThumb(file, path);
+    return thumb ? { name: file.name, url, path, thumb } : { name: file.name, url, path };
   }catch(e){
     return null;
   }
