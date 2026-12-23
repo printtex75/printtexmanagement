@@ -589,7 +589,7 @@
   @media print{
     body *{visibility:hidden;}
     #printArea, #printArea *{visibility:visible;}
-    #printArea{display:block;position:absolute;top:0;left:0;width:100%;padding:24px;}
+    #printArea{display:block;position:static;width:100%;box-sizing:border-box;padding:24px;}
     #printArea h2{font-family:Georgia,serif;}
     #printArea .p-imgs{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0;}
     #printArea .p-imgs figure{margin:0;width:130px;text-align:center;font-size:11px;}
@@ -601,7 +601,8 @@
     #printArea .p-rem{font-size:11px;font-style:italic;color:#444;margin-top:2px;}
     #printArea .p-check{display:inline-block;width:20px;height:20px;border:2px solid #333;}
     #printArea tr{page-break-inside:avoid;}
-    body.impr-etiquette > *:not(#printArea){display:none!important;}
+    /* Le reste de l'appli, seulement invisible, gardait sa place : 7 à 8 pages blanches en plus (23/12). */
+    body > *:not(#printArea){display:none!important;}
     #printArea.etiquette{padding:0;font-family:Inter,Arial,sans-serif;color:#000;}
     #printArea.etiquette .e-num{font-family:Oswald,Arial,sans-serif;font-size:44px;font-weight:600;line-height:1;}
     #printArea.etiquette .e-client{font-size:24px;font-weight:700;margin:6px 0 2px;line-height:1.15;}
